@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:munit="http://www.mulesoft.org/schema/mule/munit"
+      xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+        http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+    <munit:config name="get-deudas-retenciones-test-suite.xml"/>
+
+    <!-- ===================== FIXTURES ===================== -->
+    <munit-tools:load-resource name="acl-debts-response.json" location="mock-data/acl-debts-response.json"/>
+    <munit-tools:load-resource name="acl-withholdings-response.json" location="mock-data/acl-withholdings-response.json"/>
+    <munit-tools:load-resource name="acl-error-404.json" location="mock-data/acl-error-404.json"/>
+
+    <!-- ===================== DEUDAS ===================== -->
+
+    <munit:test name="deudas-200" description="Deudas: 200 del backend se mapea al contrato PRC">
+        <munit:behavior>
+            <munit-tools:mock-when processor="http:request">
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[readUrl('classpath://mock-data/acl-debts-response.json')]" mediaType="application/json"/>
+                    <munit-tools:attributes value="#[{
+                        statusCode: 200
+                    }]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <flow-ref name="get-deudas-orchestratorSub_Flow"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[payload.data.deudas[0].tipoDeuda]" is="#[MunitTools::equalTo('Ret. Txs.')]"/>
+            <munit-tools:assert-that expression="#[vars.httpStatus]" is="#[MunitTools::equalTo(200)]"/>
+        </munit:execution>
+    </munit:test>
+
+    <munit:test name="deudas-404" description="Deudas: 404 del backend se traduce al ErrorResponse del contrato">
+        <munit:behavior>
+            <munit-tools:mock-when processor="http:request">
+                <munit-tools:with-attributes>
+                    <munit-tools:with-attributes attributeName="doc:name" whereValue="GET debts"/>
+                </munit-tools:with-attributes>
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[readUrl('classpath://mock-data/acl-error-404.json')]" mediaType="application/json"/>
+                    <munit-tools:attributes value="#[{statusCode: 404}]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <flow-ref name="get-deudas-orchestratorSub_Flow"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[vars.httpStatus]" is="#[MunitTools::equalTo(404)]"/>
+            <munit-tools:assert-that expression="#[payload.errors[0].status]" is="#[MunitTools::equalTo(404)]"/>
+        </munit:validation>
+    </munit:test>
+
+    <!-- ===================== RETENCIONES ===================== -->
+
+    <munit:test name="retenciones-200" description="Retenciones: 200 del backend se mapea al contrato PRC">
+        <munit:behavior>
+            <munit-tools:mock-when processor="http:request">
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[readUrl('classpath://mock-data/acl-withholdings-response.json')]" mediaType="application/json"/>
+                    <munit-tools:attributes value="#[{statusCode: 200}]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <flow-ref name="get-retenciones-orchestratorSub_Flow"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[payload.data.retenciones[0].motivoRetencion]" is="#[MunitTools::equalTo('Embargo')]"/>
+            <munit-tools:assert-that expression="#[vars.httpStatus]" is="#[MunitTools::equalTo(200)]"/>
+        </munit:validation>
+    </munit:test>
+
+</mule>

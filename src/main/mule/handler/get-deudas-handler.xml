@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd">
+	<flow name="get-deudas-handlerFlow" doc:id="f8f1f0e0-ef22-4a44-8111-e6366f017a68" >
+		<flow-ref doc:name="Flow Reference" doc:id="8b64a514-7f8c-4be4-8e5a-cf9c88db1439" name="get-deudas-orchestratorSub_Flow"/>
+	</flow>
+</mule>

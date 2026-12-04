@@ -1,0 +1,33 @@
+# NON-sensitive properties for environment: LOCAL
+
+api:
+  autodiscovery: "21338346"
+  
+http:
+  protocol: "HTTP"
+  host: "0.0.0.0"
+  port: "8082"
+  
+sys:
+  protocol: "HTTP"
+  host: "localhost"
+  port: "8083"
+  basePath: "/api"
+  abonos:
+    path: "/abonos"
+  deudas:
+    path: "/deudas"
+  retenciones:
+    path: "/retenciones"
+  responseTimeout: "30000"
+
+# test-acl (servicio mock backend) - CloudHub DEV (accesible sin VPN)
+test:
+  acl:
+    protocol: "HTTP"
+    host: "localhost"
+    port: "8083"
+    basePath: "/api/v1/merchants"
+    connectionTimeout: "5000"
+    responseTimeout: "15000"
+    

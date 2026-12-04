@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:scatter-gather="http://www.mulesoft.org/schema/mule/scatter-gather"
+	xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/scatter-gather http://www.mulesoft.org/schema/mule/scatter-gather/current/mule-scatter-gather.xsd">
+
+	<!--
+		ORQUESTADOR ABONOS:
+		Contrato PRC GET /clientes/{clienteId}/abonos requiere abonosPorDia + abonosPorComercio.
+		test-acl los expone en 2 endpoints: /payouts (detalle) y /payouts/totals (totales por comercio).
+		Se ejecutan en paralelo (scatter-gather); fallo de una rama = fallo total (sin datos parciales).
+	-->
+	<sub-flow name="get-abonos-orchestratorSub_Flow" doc:id="0a1b2c3d-0000-4000-8000-000000000010" >
+
+		<logger level="INFO" category="${api.name}" doc:name="Log entrada abonos"
+			message="#['get-abonos-orchestratorSub_Flow - clienteId: ' ++ (vars.clienteId default '') ++ ' - correlationId: ' ++ correlationId]" />
+
+		<!-- Armar query params para el mock (startDate/endDate/accounts/paymentMethods) -->
+		<ee:transform doc:name="Armar query params">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="abonosQueryParams" resource="dwl/build-abonos-query-params.dwl" />
+			</ee:variables>
+		</ee:transform>
+
+		<!-- Validacion de entrada: los 4 query params son requeridos por el mock -->
+		<choice doc:name="Query params completos?">
+			<when expression="#[isEmpty(vars.abonosQueryParams.startDate) or isEmpty(vars.abonosQueryParams.endDate) or isEmpty(vars.abonosQueryParams.accounts) or isEmpty(vars.abonosQueryParams.paymentMethods)]">
+				<raise-error type="APP:VALIDATION" description="Parametros requeridos faltantes: fecha-inicio, fecha-fin, cuenta-corriente y medio-pago son obligatorios." />
+			</when>
+			<when expression="#[not ['C','D','P'] contains (vars.abonosQueryParams.paymentMethods as String)]">
+				<raise-error type="APP:VALIDATION" description="medio-pago debe ser C, D o P." />
+			</when>
+		</choice>
+
+		<!-- Scatter-gather: payouts (detalle) + payouts/totals (totales) en paralelo -->
+		<scatter-gather doc:name="payouts + payouts/totals">
+			<route name="payouts">
+				<flow-ref name="get-abonos-clientSub_Flow" doc:name="GET payouts" />
+				<ee:transform doc:name="Capturar payouts">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="branchPayload"><![CDATA[#[output application/java --- payload]]]></ee:set-variable>
+						<ee:set-variable variableName="branchStatus"><![CDATA[#[attributes.statusCode]]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</route>
+			<route name="totals">
+				<flow-ref name="get-abonos-totales-clientSub_Flow" doc:name="GET payouts/totals" />
+				<ee:transform doc:name="Capturar totals">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="branchPayload"><![CDATA[#[output application/java --- payload]]]></ee:set-variable>
+						<ee:set-variable variableName="branchStatus"><![CDATA[#[attributes.statusCode]]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</route>
+		</scatter-gather>
+
+		<!-- Resultados del scatter-gather: vars.<ruta>.payload.<var> -->
+		<ee:transform doc:name="Extraer resultados de ramas">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="payoutsPayload"><![CDATA[#[vars.payouts.payload.branchPayload]]]></ee:set-variable>
+				<ee:set-variable variableName="totalsPayload"><![CDATA[#[vars.totals.payload.branchPayload]]]></ee:set-variable>
+				<ee:set-variable variableName="payoutsStatus"><![CDATA[#[vars.payouts.payload.branchStatus]]]></ee:set-variable>
+				<ee:set-variable variableName="totalsStatus"><![CDATA[#[vars.totals.payload.branchStatus]]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+
+		<choice doc:name="Estado de las ramas?">
+			<when expression="#[vars.payoutsStatus == 200 and vars.totalsStatus == 200]">
+				<ee:transform doc:name="Mapear respuesta abonos">
+					<ee:message>
+						<ee:set-payload resource="dwl/map-abonos-response.dwl"/>
+					</ee:message>
+					<ee:variables>
+						<ee:set-variable variableName="httpStatus"><![CDATA[200]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</when>
+			<when expression="#[[400, 404, 422] contains (vars.payoutsStatus default 0) or [400, 404, 422] contains (vars.totalsStatus default 0)]">
+				<!-- Error de contrato en una rama: se traduce el primero detectado -->
+				<ee:transform doc:name="Traducir error de contrato">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="aclStatus"><![CDATA[#[if (vars.payoutsStatus != 200) vars.payoutsStatus else vars.totalsStatus]]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<ee:transform doc:name="Construir error response">
+					<ee:message>
+						<ee:set-payload resource="dwl/map-acl-error.dwl"/>
+					</ee:message>
+					<ee:variables>
+						<ee:set-variable variableName="httpStatus"><![CDATA[vars.aclStatus]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</when>
+			<otherwise>
+				<raise-error type="ACL:BACKEND_ERROR" description="Fallo una de las consultas paralelas al backend; no se devuelven datos parciales." />
+			</otherwise>
+		</choice>
+
+		<!-- LOG salida -->
+		<logger level="INFO" category="${api.name}" doc:name="Log salida abonos"
+			message="#['get-abonos-orchestratorSub_Flow - HTTP ' ++ ((vars.httpStatus default 200) as String) ++ ' - correlationId: ' ++ correlationId]" />
+	</sub-flow>
+</mule>

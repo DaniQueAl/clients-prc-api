@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "debtType": "Ret. Txs.",
+      "operationNumber": 577291603810,
+      "arrearsAmountClp": 24500,
+      "arrearsAmountUsd": 3,
+      "arrearsDays": 64,
+      "dueDate": "2026-09-08",
+      "arrearsRange": "TRAMO 61 A 90",
+      "withholdingId": 35,
+      "withholding": "SERVICIO TBK(POR FACTURAR)",
+      "productCode": "CR",
+      "merchantId": "03201"
+    }
+  ]
+}

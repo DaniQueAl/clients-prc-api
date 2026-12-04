@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd">
+	<flow name="get-retenciones-handlerFlow" doc:id="753b7ed0-11fa-4149-9eea-d2eb128e3a14" >
+		<flow-ref doc:name="Flow Reference" doc:id="14aa00d2-ed28-4730-95e8-716362cc3465" name="get-retenciones-orchestratorSub_Flow"/>
+	</flow>
+</mule>

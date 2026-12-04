@@ -1,0 +1,14 @@
+# SENSITIVE properties for environment: UAT
+# Every real value must be encrypted with the environment key: "![encryptedValue]"
+# (see README, "Secure properties" section). They are read with the secure:: prefix
+
+sf:
+  auth:
+    clientId: "CHANGE_ME"
+    clientSecret: "CHANGE_ME"
+
+# test-acl: credenciales de la policy (client_id enforcement) - cifrar con la clave del ambiente
+test:
+  acl:
+    clientId: "CHANGE_ME"
+    clientSecret: "CHANGE_ME"

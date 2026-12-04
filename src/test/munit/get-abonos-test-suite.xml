@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:munit="http://www.mulesoft.org/schema/mule/munit"
+      xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+        http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+    <!--
+        Suite MUnit: abonos (scatter-gather payouts + payouts/totals).
+        Se mockea http:request por doc:name para controlar cada rama.
+    -->
+
+    <munit:config name="get-abonos-test-suite.xml"/>
+
+    <!-- ===================== ABONOS ===================== -->
+
+    <munit:test name="abonos-200" description="Abonos: ambas ramas 200 -> contrato PRC">
+        <munit:behavior>
+            <munit-tools:mock-when processor="http:request">
+                <munit-tools:with-attributes>
+                    <munit-tools:with-attributes attributeName="doc:name" whereValue="GET payouts"/>
+                </munit-tools:with-attributes>
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[readUrl('classpath://mock-data/acl-payouts-response.json')]" mediaType="application/json"/>
+                    <munit-tools:attributes value="#[{statusCode: 200}]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="http:request">
+                <munit-tools:with-attributes>
+                    <munit-tools:with-attributes attributeName="doc:name" whereValue="GET payouts/totals"/>
+                </munit-tools:with-attributes>
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[readUrl('classpath://mock-data/acl-payouts-totals-response.json')]" mediaType="application/json"/>
+                    <munit-tools:attributes value="#[{statusCode: 200}]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <munit-tools:set-event>
+                <munit-tools:variables>
+                    <munit-tools:set-variable variableName="clienteId" value="765432103"/>
+                    <munit-tools:set-variable variableName="abonosQueryParams" value="#[{
+                        startDate: '2026-09-01',
+                        endDate: '2026-09-05',
+                        accounts: 'ALL',
+                        paymentMethods: 'C'
+                    }]" mediaType="application/java"/>
+                </munit-tools:variables>
+            </munit-tools:set-event>
+            <flow-ref name="get-abonos-orchestratorSub_Flow"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[payload.data.abonosPorDia[0].fecha]" is="#[MunitTools::equalTo('2026-09-05')]"/>
+            <munit-tools:assert-that expression="#[payload.data.abonosPorComercio[0].codigoComercio]" is="#[MunitTools::equalTo('03201')]"/>
+            <munit-tools:assert-that expression="#[vars.httpStatus]" is="#[MunitTools::equalTo(200)]"/>
+        </munit:validation>
+    </munit:test>
+
+    <munit:test name="abonos-422-en-rama" description="Abonos: 422 en una rama -> ErrorResponse con status 422">
+        <munit:behavior>
+            <munit-tools:mock-when processor="http:request">
+                <munit-tools:with-attributes>
+                    <munit-tools:with-attributes attributeName="doc:name" whereValue="GET payouts"/>
+                </munit-tools:with-attributes>
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[readUrl('classpath://mock-data/acl-error-404.json')]" mediaType="application/json"/>
+                    <munit-tools:attributes value="#[{statusCode: 422}]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="http:request">
+                <munit-tools:with-attributes>
+                    <munit-tools:with-attributes attributeName="doc:name" whereValue="GET payouts/totals"/>
+                </munit-tools:with-attributes>
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[readUrl('classpath://mock-data/acl-payouts-totals-response.json')]" mediaType="application/json"/>
+                    <munit-tools:attributes value="#[{statusCode: 200}]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <munit-tools:set-event>
+                <munit-tools:variables>
+                    <munit-tools:set-variable variableName="clienteId" value="765432103"/>
+                    <munit-tools:set-variable variableName="abonosQueryParams" value="#[{
+                        startDate: '2026-09-01',
+                        endDate: '2026-09-05',
+                        accounts: 'ALL',
+                        paymentMethods: 'C'
+                    }]" mediaType="application/java"/>
+                </munit-tools:variables>
+            </munit-tools:set-event>
+            <flow-ref name="get-abonos-orchestratorSub_Flow"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[vars.httpStatus]" is="#[MunitTools::equalTo(422)]"/>
+            <munit-tools:assert-that expression="#[payload.errors[0].status]" is="#[MunitTools::equalTo(422)]"/>
+        </munit:validation>
+    </munit:test>
+
+</mule>

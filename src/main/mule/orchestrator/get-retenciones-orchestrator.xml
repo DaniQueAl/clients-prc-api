@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+	<sub-flow name="get-retenciones-orchestratorSub_Flow" doc:id="c1d2e3f4-0000-4000-8000-000000000010" >
+		<logger level="INFO" category="${api.name}" doc:name="Log entrada retenciones"
+			message="#['get-retenciones-orchestratorSub_Flow - clienteId: ' ++ (vars.clienteId default '') ++ ' - correlationId: ' ++ correlationId]" />
+
+		<flow-ref doc:name="GET withholdings" doc:id="14aa00d2-ed28-4730-95e8-716362cc3465" name="get-retenciones-clientSub_Flow"/>
+
+		<!-- Captura status del backend antes de transformar -->
+		<set-variable variableName="aclStatus" value="#[attributes.statusCode]" doc:name="aclStatus" />
+
+		<choice doc:name="Status 4xx de contrato?">
+			<when expression="#[[400, 404, 422] contains vars.aclStatus]">
+				<ee:transform doc:name="Traducir error de contrato">
+					<ee:message>
+						<ee:set-payload resource="dwl/map-acl-error.dwl"/>
+					</ee:message>
+					<ee:variables>
+						<ee:set-variable variableName="httpStatus"><![CDATA[vars.aclStatus]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</when>
+			<when expression="#[vars.aclStatus != 200]">
+				<!-- Status inesperado del mock: no se expone al consumidor -->
+				<raise-error type="ACL:BACKEND_ERROR" description="test-acl respondio un status inesperado: #[vars.aclStatus]" />
+			</when>
+			<otherwise>
+				<ee:transform doc:name="Mapear respuesta retenciones">
+					<ee:message>
+						<ee:set-payload resource="dwl/map-retenciones-response.dwl"/>
+					</ee:message>
+					<ee:variables>
+						<ee:set-variable variableName="httpStatus"><![CDATA[200]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</otherwise>
+		</choice>
+
+		<!-- LOG salida -->
+		<logger level="INFO" category="${api.name}" doc:name="Log salida retenciones"
+			message="#['get-retenciones-orchestratorSub_Flow - HTTP ' ++ ((vars.httpStatus default 200) as String) ++ ' - correlationId: ' ++ correlationId]" />
+	</sub-flow>
+</mule>

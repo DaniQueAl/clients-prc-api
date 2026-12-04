@@ -1,0 +1,14 @@
+# SENSITIVE properties for environment: DEV
+# Every real value must be encrypted with the environment key: "![encryptedValue]"
+# (see README, "Secure properties" section). They are read with the secure:: prefix
+
+sf:
+  auth:
+    clientId: "CHANGE_ME"
+    clientSecret: "CHANGE_ME"
+
+# test-acl: credenciales de la policy (client_id enforcement) - cifrar con la clave del ambiente
+test:
+  acl:
+    clientId: "![LUar6bolHyC60O1i42mD2bxdISC8FBidLA71/ZOJGpoy5FORB1xMmK1Q7zPD5h+B]"
+    clientSecret: "![eNkaK33g0fPEhVSBk50puJAkc4o7h9wd+2qE6gXuSp4ebkq4Y0Meoc4t5D8G2wbl]"

@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+    <!--
+        Global error handler. Each block only decides httpStatus (and optionally errorMessage);
+        the response body is built in a single place: dwl/error-response.dwl
+        For custom business errors: <raise-error type="APP:..."/> and add its block here.
+    -->
+    <error-handler name="global-error-handler">
+
+        <!-- ===== Contract errors (APIkit) ===== -->
+        <on-error-propagate type="APIKIT:BAD_REQUEST" logException="false" doc:name="400">
+            <set-variable variableName="httpStatus" value="400"/>
+            <flow-ref name="build-error-response-subflow"/>
+        </on-error-propagate>
+        <on-error-propagate type="APIKIT:NOT_FOUND" logException="false" doc:name="404">
+            <set-variable variableName="httpStatus" value="404"/>
+            <set-variable variableName="errorMessage" value="Resource not found"/>
+            <flow-ref name="build-error-response-subflow"/>
+        </on-error-propagate>
+        <on-error-propagate type="APIKIT:METHOD_NOT_ALLOWED" logException="false" doc:name="405">
+            <set-variable variableName="httpStatus" value="405"/>
+            <set-variable variableName="errorMessage" value="Method not allowed"/>
+            <flow-ref name="build-error-response-subflow"/>
+        </on-error-propagate>
+        <on-error-propagate type="APIKIT:NOT_ACCEPTABLE" logException="false" doc:name="406">
+            <set-variable variableName="httpStatus" value="406"/>
+            <set-variable variableName="errorMessage" value="Not acceptable"/>
+            <flow-ref name="build-error-response-subflow"/>
+        </on-error-propagate>
+        <on-error-propagate type="APIKIT:UNSUPPORTED_MEDIA_TYPE" logException="false" doc:name="415">
+            <set-variable variableName="httpStatus" value="415"/>
+            <set-variable variableName="errorMessage" value="Unsupported media type"/>
+            <flow-ref name="build-error-response-subflow"/>
+        </on-error-propagate>
+        <on-error-propagate type="APIKIT:NOT_IMPLEMENTED" logException="false" doc:name="501">
+            <set-variable variableName="httpStatus" value="501"/>
+            <set-variable variableName="errorMessage" value="Not implemented"/>
+            <flow-ref name="build-error-response-subflow"/>
+        </on-error-propagate>
+
+        <!-- ===== Backend errors (HTTP Requester) ===== -->
+        <on-error-propagate type="HTTP:NOT_FOUND" logException="false" doc:name="Backend 404">
+            <set-variable variableName="httpStatus" value="404"/>
+            <set-variable variableName="errorMessage" value="Resource not found"/>
+            <flow-ref name="build-error-response-subflow"/>
+        </on-error-propagate>
+        <on-error-propagate type="HTTP:BAD_REQUEST" logException="false" doc:name="Backend 400">
+            <set-variable variableName="httpStatus" value="400"/>
+            <set-variable variableName="errorMessage" value="Request rejected by backend"/>
+            <flow-ref name="build-error-response-subflow"/>
+        </on-error-propagate>
+        <!-- Invalid integration credentials: this is our problem, not the consumer's -->
+        <on-error-propagate type="HTTP:UNAUTHORIZED, HTTP:FORBIDDEN" logException="true" doc:name="Backend 401/403">
+            <set-variable variableName="httpStatus" value="502"/>
+            <set-variable variableName="errorMessage" value="Backend authentication failed"/>
+            <flow-ref name="build-error-response-subflow"/>
+        </on-error-propagate>
+        <on-error-propagate type="HTTP:TIMEOUT" logException="true" doc:name="Backend timeout">
+            <set-variable variableName="httpStatus" value="504"/>
+            <set-variable variableName="errorMessage" value="Backend timeout"/>
+            <flow-ref name="build-error-response-subflow"/>
+        </on-error-propagate>
+        <on-error-propagate type="HTTP:CONNECTIVITY, HTTP:SERVICE_UNAVAILABLE" logException="true" doc:name="Backend unavailable">
+            <set-variable variableName="httpStatus" value="503"/>
+            <set-variable variableName="errorMessage" value="Backend unavailable"/>
+            <flow-ref name="build-error-response-subflow"/>
+        </on-error-propagate>
+
+        <!-- ===== Any other error: do not expose internal details ===== -->
+        <on-error-propagate type="ANY" logException="true" doc:name="500">
+            <set-variable variableName="httpStatus" value="500"/>
+            <set-variable variableName="errorMessage" value="Internal server error"/>
+            <flow-ref name="build-error-response-subflow"/>
+        </on-error-propagate>
+    </error-handler>
+
+    <sub-flow name="build-error-response-subflow">
+        <ee:transform doc:name="Build error response">
+            <ee:message>
+                <ee:set-payload resource="dwl/error-response.dwl"/>
+            </ee:message>
+        </ee:transform>
+        <logger level="ERROR" category="${api.name}" doc:name="Log error"
+                message='#[write({event: "ERROR", correlationId: correlationId, status: vars.httpStatus, errorType: (error.errorType.namespace default "MULE") ++ ":" ++ error.errorType.identifier, description: error.description}, "application/json", {indent: false})]'/>
+    </sub-flow>
+
+</mule>

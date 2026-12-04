@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd">
+	<sub-flow name="get-abonos-clientSub_Flow" doc:id="31b70191-f0d4-4ff9-9c6c-2537bbb11fad" >
+		<!-- GET test-acl /api/v1/merchants/{documentNumber}/payouts
+		     Requeridos: startDate, endDate (max 31 dias), accounts, paymentMethods (C,D,P) -->
+		<http:request doc:name="GET payouts" doc:id="d2fbb575-3bba-4d4c-8cb5-a8943fa4dfa6"
+			config-ref="test-acl-http-request-config"
+			path="/#[vars.clienteId]${test.acl.abonos.path}">
+			<http:headers ><![CDATA[#[{
+	"client_id": p('secure::test.acl.clientId'),
+	"client_secret": p('secure::test.acl.clientSecret'),
+	"Accept": "application/json"
+}]]]></http:headers>
+			<http:query-params ><![CDATA[#[vars.abonosQueryParams]]]></http:query-params>
+			<http:response-validator>
+				<http:success-status-code-validator values="200..599" />
+			</http:response-validator>
+		</http:request>
+	</sub-flow>
+
+	<sub-flow name="get-abonos-totales-clientSub_Flow" doc:id="a1b2c3d4-0000-4000-8000-000000000001" >
+		<!-- GET test-acl /api/v1/merchants/{documentNumber}/payouts/totals (mismos parametros) -->
+		<http:request doc:name="GET payouts/totals" doc:id="a1b2c3d4-0000-4000-8000-000000000002"
+			config-ref="test-acl-http-request-config"
+			method="GET"
+			path="/#[vars.clienteId]${test.acl.abonosTotales.path}">
+			<http:headers ><![CDATA[#[{
+				"client_id": p('secure::test.acl.clientId'),
+				"client_secret": p('secure::test.acl.clientSecret'),
+				"Accept": "application/json"
+			}]]]></http:headers>
+			<http:query-params ><![CDATA[#[vars.abonosQueryParams]]]></http:query-params>
+			<http:response-validator>
+				<http:success-status-code-validator values="200..599" />
+			</http:response-validator>
+		</http:request>
+	</sub-flow>
+</mule>

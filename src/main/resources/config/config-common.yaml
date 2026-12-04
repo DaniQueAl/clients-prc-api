@@ -1,0 +1,19 @@
+# Properties common to ALL environments.
+# Environment-specific values go in config-<env>.yaml; sensitive values in config-secure-<env>.yaml
+
+api:
+  name: "clientes-prc-api"
+  version: "v1"
+  basePath: "/api"
+
+# test-acl: valores comunes (paths de operaciones; host/puerto van por ambiente)
+test:
+  acl:
+    deudas:
+      path: "/debts"
+    abonos:
+      path: "/payouts"
+    abonosTotales:
+      path: "/payouts/totals"
+    retenciones:
+      path: "/withholdings"
