@@ -1,23 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
-
-<mule xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns="http://www.mulesoft.org/schema/mule/core"
-	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
-	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
-http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd">
-	<sub-flow name="get-retenciones-clientSub_Flow" doc:id="a84099fd-2725-4663-a6da-ca9c917979d1" >
-		<!-- GET test-acl /api/v1/merchants/{documentNumber}/withholdings -->
-		<http:request doc:name="GET withholdings" doc:id="8294493a-4908-4c10-b70e-e6c2566bc2a6"
-			config-ref="test-acl-http-request-config"
-			method="GET"
-			path="/#[vars.clienteId]${test.acl.retenciones.path}">
-			<http:headers ><![CDATA[#[{
-				"client_id": p('secure::test.acl.clientId'),
-				"client_secret": p('secure::test.acl.clientSecret'),
-				"Accept": "application/json"
-			}]]]></http:headers>
-			<http:response-validator>
-				<http:success-status-code-validator values="200..599" />
-			</http:response-validator>
-		</http:request>
-	</sub-flow>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+        http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd">
+    <sub-flow name="get-retenciones-clientSub_Flow">
+        <http:request method="GET" doc:name="GET ACL /withholdings" config-ref="acl-http-request-config"
+                      path="#['/' ++ vars.clienteId ++ '/withholdings']">
+            <http:headers>#[vars.aclHeaders]</http:headers>
+            <http:query-params>#[{ page: vars.page - 1, size: vars.size }]</http:query-params>
+            <http:response-validator>
+                <!-- Se aceptan todos los codigos: el error del ACL se traduce en acl-validate-response-subflow -->
+                <http:success-status-code-validator values="100..599"/>
+            </http:response-validator>
+        </http:request>
+    </sub-flow>
 </mule>

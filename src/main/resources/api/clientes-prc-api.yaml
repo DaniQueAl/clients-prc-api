@@ -1,0 +1,1498 @@
+openapi: 3.0.0
+info:
+  title: clientes-prc-api
+  version: 1.0.0
+  description: >
+    API de Proceso para el dominio de Clientes (Integración I-03 Transbank).
+    Orquesta y valida las reglas de negocio, rangos de fechas, paginación y atomicidad
+    de respuestas (sin datos parciales) antes de invocar la capa de sistema (acl-sys-api).
+servers:
+  - url: https://{host}/api/v1
+    description: Servidor local de API de Proceso Transbank
+tags:
+  - name: Deudas
+    description: I-03.1 Orquestación y validación de consulta de deudas vigentes
+  - name: Abonos
+    description: I-03.2 Orquestación de abonos y liquidaciones (atomicidad entre agrupaciones)
+  - name: Retenciones
+    description: I-03.3 Orquestación y validación de consulta de retenciones
+  - name: Health
+    description: Monitoreo operativo del microservicio en CloudHub 2.0
+  - name: Incidentes
+    description: I-07 Orquestación de creación de tickets de incidente en Jira (validaciones de negocio, armado de campos y adjuntos)
+paths:
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Health Check operativo de clientes-prc-api
+      description: Verifica la disponibilidad técnica del servicio de proceso.
+      operationId: getHealthStatus
+      responses:
+        '200':
+          description: Servicio activo y operativo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - service
+                  - timestamp
+                properties:
+                  status:
+                    type: string
+                    example: UP
+                  service:
+                    type: string
+                    example: clientes-prc-api
+                  timestamp:
+                    type: string
+                    format: date-time
+                    example: '2026-11-12T10:15:30Z'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /clientes/{clienteId}/deudas:
+    get:
+      tags:
+        - Deudas
+      summary: I-03.1 Procesar consulta de deudas de un cliente
+      description: >
+        Valida RUT, página y tamaño, orquesta la consulta hacia acl-sys-api y construye
+        la respuesta canónica paginada. Si el cliente no tiene deudas, devuelve lista vacía.
+      operationId: processClienteDeudas
+      security:
+        - ClientIdAuth: []
+      parameters:
+        - name: clienteId
+          in: path
+          required: true
+          description: RUT del cliente con dígito verificador, sin puntos ni guion y con K mayúscula (máximo 9 caracteres).
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 9
+            pattern: ^[0-9]{1,8}[0-9K]$
+          example: '765432103'
+        - $ref: '#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: Consulta ejecutada exitosamente (con registros o lista vacía).
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationIdHeader'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            Content-Security-Policy:
+              $ref: '#/components/headers/ContentSecurityPolicy'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/XContentTypeOptions'
+            Referrer-Policy:
+              $ref: '#/components/headers/ReferrerPolicy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeudasSuccessResponse'
+              examples:
+                conDatos:
+                  summary: Cliente con deuda (V1.1)
+                  value:
+                    meta:
+                      _clienteId: 99999999-9
+                      _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                      _rqDateTime: '2026-11-12T10:15:30'
+                      _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                      _version: 1.0.0
+                    data:
+                      deudas:
+                        - tipoDeuda: Ret. Txs.
+                          numeroOperacion: 577291603810
+                          montoMoraPesos: 24500
+                          montoMoraDolar: 3
+                          diasMora: 64
+                          fechaVencimiento: '2026-09-08'
+                          tramoDeuda: TRAMO 61 A 90
+                          idRetencion: 35
+                          retencion: SERVICIO TBK(POR FACTURAR)
+                          codigoProducto: CR
+                          idComercio: '03201'
+                    _pagination:
+                      page: 1
+                      size: 20
+                      length: 1
+                sinDatos:
+                  summary: Cliente sin deuda (V1.2)
+                  value:
+                    meta:
+                      _clienteId: 99999999-9
+                      _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                      _rqDateTime: '2026-11-12T10:15:30'
+                      _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                      _version: 1.0.0
+                    data:
+                      deudas: []
+                    _pagination:
+                      page: 1
+                      size: 20
+                      length: 0
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /clientes/{clienteId}/abonos:
+    get:
+      tags:
+        - Abonos
+      summary: I-03.2 Procesar consulta de abonos y liquidaciones de un cliente
+      description: >
+        Valida filtros obligatorios, consistencia de rango de fechas (fecha-fin >= fecha-inicio)
+        y valores permitidos de medio-pago. Coordina la obtención de abonosPorDia (completo) y
+        abonosPorComercio (paginado), garantizando que si una agrupación falla se retorne error
+        sin datos parciales.
+      operationId: processClienteAbonos
+      security:
+        - ClientIdAuth: []
+      parameters:
+        - name: clienteId
+          in: path
+          required: true
+          description: RUT del cliente con dígito verificador, sin puntos ni guion y con K mayúscula (máximo 9 caracteres).
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 9
+            pattern: ^[0-9]{1,8}[0-9K]$
+          example: '765432103'
+        - $ref: '#/components/parameters/CorrelationId'
+        - name: fecha-inicio
+          in: query
+          required: true
+          description: Inicio del período consultado en formato yyyy-MM-dd.
+          schema:
+            type: string
+            format: date
+          example: '2026-09-01'
+        - name: fecha-fin
+          in: query
+          required: true
+          description: Fin del período consultado en formato yyyy-MM-dd (igual o posterior a fecha-inicio).
+          schema:
+            type: string
+            format: date
+          example: '2026-09-30'
+        - name: cuenta-corriente
+          in: query
+          required: true
+          description: Número de cuenta corriente de abono consultada (enmascarada en logs).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 30
+          example: '8635373'
+        - name: medio-pago
+          in: query
+          required: true
+          description: Medio de pago consultado.
+          schema:
+            type: string
+            enum:
+              - CREDITO
+              - DEBITO
+              - PREPAGO
+          example: DEBITO
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: Consulta ejecutada exitosamente (con movimientos o listas vacías).
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationIdHeader'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            Content-Security-Policy:
+              $ref: '#/components/headers/ContentSecurityPolicy'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/XContentTypeOptions'
+            Referrer-Policy:
+              $ref: '#/components/headers/ReferrerPolicy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AbonosSuccessResponse'
+              examples:
+                conDatos:
+                  summary: Abonos de un período (V2.1)
+                  value:
+                    meta:
+                      _clienteId: 99999999-9
+                      _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                      _rqDateTime: '2026-11-12T10:15:30'
+                      _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                      _version: 1.0.0
+                    data:
+                      abonosPorDia:
+                        - fecha: '2026-09-05'
+                          montoAbono: 133800
+                          comisionAbono: 1619
+                          ivaAbono: 308
+                          montoAnulacion: 0
+                          comisionAnulacion: 0
+                          ivaAnulacion: 0
+                          montoCobro: 0
+                          ivaCobro: 0
+                          totalAbono: 131873
+                      abonosPorComercio:
+                        - codigoComercio: '03201'
+                          nombreFantasia: COMERCIO EJEMPLO
+                          totalAbonos: 131873
+                    _pagination:
+                      page: 1
+                      size: 20
+                      length: 1
+                sinDatos:
+                  summary: Período sin movimientos (V2.2)
+                  value:
+                    meta:
+                      _clienteId: 99999999-9
+                      _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                      _rqDateTime: '2026-11-12T10:15:30'
+                      _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                      _version: 1.0.0
+                    data:
+                      abonosPorDia: []
+                      abonosPorComercio: []
+                    _pagination:
+                      page: 1
+                      size: 20
+                      length: 0
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /clientes/{clienteId}/retenciones:
+    get:
+      tags:
+        - Retenciones
+      summary: I-03.3 Procesar consulta de retenciones de un cliente
+      description: >
+        Valida parámetros de entrada, consulta las retenciones del cliente en acl-sys-api
+        y normaliza la respuesta paginada.
+      operationId: processClienteRetenciones
+      security:
+        - ClientIdAuth: []
+      parameters:
+        - name: clienteId
+          in: path
+          required: true
+          description: RUT del cliente con dígito verificador, sin puntos ni guion y con K mayúscula (máximo 9 caracteres).
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 9
+            pattern: ^[0-9]{1,8}[0-9K]$
+          example: '765432103'
+        - $ref: '#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: Consulta ejecutada exitosamente (con retenciones o lista vacía).
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationIdHeader'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            Content-Security-Policy:
+              $ref: '#/components/headers/ContentSecurityPolicy'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/XContentTypeOptions'
+            Referrer-Policy:
+              $ref: '#/components/headers/ReferrerPolicy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetencionesSuccessResponse'
+              examples:
+                conDatos:
+                  summary: Cliente con retenciones (V3.1)
+                  value:
+                    meta:
+                      _clienteId: 99999999-9
+                      _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                      _rqDateTime: '2026-11-12T10:15:30'
+                      _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                      _version: 1.0.0
+                    data:
+                      retenciones:
+                        - fechaRetencion: '2026-10-14'
+                          motivoRetencion: Embargo
+                          montoRetencion: 250000
+                    _pagination:
+                      page: 1
+                      size: 20
+                      length: 1
+                sinDatos:
+                  summary: Cliente sin retenciones (V3.2)
+                  value:
+                    meta:
+                      _clienteId: 99999999-9
+                      _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                      _rqDateTime: '2026-11-12T10:15:30'
+                      _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                      _version: 1.0.0
+                    data:
+                      retenciones: []
+                    _pagination:
+                      page: 1
+                      size: 20
+                      length: 0
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /incidentes:
+    post:
+      tags:
+        - Incidentes
+      summary: I-07.op1 Procesar creación de ticket de incidente en Jira
+      description: >
+        Recibe el payload propagado desde crm-clientes-exp-api, valida los campos obligatorios
+        del Case, los catálogos (proyectoJira, tipoTicket, clienteAfectado, tipoMitigante,
+        servicioAfectado) y el rango de fechas (fechaOcurrenciaFin >= fechaOcurrenciaIni) antes de
+        invocar a Jira. Arma los campos de Jira (ADF, customfields y Servicio Afectado), crea el
+        ticket y luego descarga cada adjunto de Salesforce y lo sube a Jira. Responde 201 si el
+        ticket y los adjuntos quedan OK; 207 si el ticket se crea pero algún adjunto falla.
+        Operación de escritura: no se aplican reintentos automáticos hacia Jira (espera máxima 10 s).
+      operationId: processCreateIncidenteJira
+      security:
+        - ClientIdAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IncidenteRequest'
+            examples:
+              creacionConAdjuntos:
+                summary: Creación de incidente con un adjunto
+                value:
+                  numeroCaso: '00001234'
+                  proyectoJira: SERINCIPRU
+                  tipoTicket: Incidente
+                  resumen: Falla en abono de crédito a comercios Pyme
+                  descripcion: Desde las 03:00 los abonos de crédito de comercios Pyme no se están registrando en la liquidación.
+                  servicioAfectado:
+                    nivel1: PORTAL PRIVADO
+                    nivel2: TRANSACCIONES
+                    nivel3: LIQUIDACIÓN DE ABONOS
+                  impactos: Aprox. 1.200 comercios sin abono de crédito.
+                  clienteAfectado: PSP
+                  tipoMitigante: Operacional
+                  descripcionMitigante: Reinicio del servicio de liquidación a las 05:30.
+                  fechaOcurrenciaIni: '2026-11-27T03:00:00-03:00'
+                  fechaOcurrenciaFin: '2026-11-27T05:30:00-03:00'
+                  adjuntos:
+                    - contentVersionId: 068Hn00000XyZabIAF
+                      nombreArchivo: captura.png
+              creacionSinAdjuntos:
+                summary: Creación de incidente sin adjuntos
+                value:
+                  numeroCaso: '00001235'
+                  proyectoJira: SERINCIPRU
+                  tipoTicket: Incidente
+                  resumen: Intermitencia en portal privado
+                  descripcion: Intermitencias de acceso al portal privado reportadas por comercios.
+                  servicioAfectado:
+                    nivel1: PORTAL PRIVADO
+                  impactos: Sin impacto monetario, afecta consulta de ventas.
+                  clienteAfectado: Ecommerce
+                  tipoMitigante: No Aplica
+                  fechaOcurrenciaIni: '2026-12-01T09:00:00-03:00'
+                  fechaOcurrenciaFin: '2026-12-01T09:45:00-03:00'
+      responses:
+        '201':
+          description: Ticket creado exitosamente en Jira con todos sus adjuntos (issueKey generado).
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationIdHeader'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            Content-Security-Policy:
+              $ref: '#/components/headers/ContentSecurityPolicy'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/XContentTypeOptions'
+            Referrer-Policy:
+              $ref: '#/components/headers/ReferrerPolicy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncidenteSuccessResponse'
+              examples:
+                creadoCompleto:
+                  summary: Ticket creado y adjuntos cargados (V-I07.1)
+                  value:
+                    meta:
+                      _clienteId: 99999999-9
+                      _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                      _rqDateTime: '2026-12-04T10:15:30'
+                      _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                      _version: 1.0.0
+                    data:
+                      issueKey: SERINCIPRU-123
+                      issueId: '10042'
+                      adjuntos:
+                        - contentVersionId: 068Hn00000XyZabIAF
+                          nombreArchivo: captura.png
+                          estado: OK
+                          idAdjunto: '10100'
+        '207':
+          description: Creación parcial - el ticket se creó en Jira (issueKey generado) pero uno o más adjuntos fallaron al cargarse. Incluye el estado individual de cada adjunto para permitir el reenvío selectivo desde Salesforce.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationIdHeader'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            Content-Security-Policy:
+              $ref: '#/components/headers/ContentSecurityPolicy'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/XContentTypeOptions'
+            Referrer-Policy:
+              $ref: '#/components/headers/ReferrerPolicy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncidenteSuccessResponse'
+              examples:
+                creadoParcial:
+                  summary: Ticket creado con adjunto fallido (V-I07.2)
+                  value:
+                    meta:
+                      _clienteId: 99999999-9
+                      _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                      _rqDateTime: '2026-12-04T10:15:30'
+                      _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                      _version: 1.0.0
+                    data:
+                      issueKey: SERINCIPRU-123
+                      issueId: '10042'
+                      adjuntos:
+                        - contentVersionId: 068Hn00000XyZabIAF
+                          nombreArchivo: captura.png
+                          estado: ERROR
+                          detalle: Supera el tamaño máximo
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /incidentes/{issueKey}/adjuntos:
+    post:
+      tags:
+        - Incidentes
+      summary: I-07.op1 Procesar adjuntar archivos a un ticket de incidente
+      description: >
+        Adjunta archivos a un ticket ya creado en Jira, por reenvío selectivo de los adjuntos
+        que fallaron (estado ERROR). Valida el formato del issueKey y la existencia del ticket
+        antes de invocar a Jira. Responde 200 si todos los archivos quedan OK y 207 si alguno
+        falla. Operación de escritura sin reintentos automáticos hacia Jira.
+      operationId: processAddAdjuntosIncidente
+      security:
+        - ClientIdAuth: []
+      parameters:
+        - name: issueKey
+          in: path
+          required: true
+          description: Key del ticket de Jira retornado en la creación (ej. SERINCIPRU-123).
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 255
+            pattern: ^[A-Za-z][A-Za-z0-9]*-[0-9]+$
+          example: SERINCIPRU-123
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjuntosRequest'
+            examples:
+              reenvioAdjuntos:
+                summary: Reenvío de adjuntos que fallaron
+                value:
+                  adjuntos:
+                    - contentVersionId: 068Hn00000XyZabIAF
+                      nombreArchivo: captura.png
+      responses:
+        '200':
+          description: Todos los adjuntos fueron cargados exitosamente en Jira.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationIdHeader'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            Content-Security-Policy:
+              $ref: '#/components/headers/ContentSecurityPolicy'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/XContentTypeOptions'
+            Referrer-Policy:
+              $ref: '#/components/headers/ReferrerPolicy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjuntosSuccessResponse'
+              examples:
+                adjuntosCompletos:
+                  summary: Adjuntos cargados en su totalidad (V-I07.3)
+                  value:
+                    meta:
+                      _clienteId: 99999999-9
+                      _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                      _rqDateTime: '2026-12-04T10:15:30'
+                      _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                      _version: 1.0.0
+                    data:
+                      adjuntos:
+                        - contentVersionId: 068Hn00000XyZabIAF
+                          nombreArchivo: captura.png
+                          estado: OK
+                          idAdjunto: '10100'
+        '207':
+          description: Carga parcial - al menos un adjunto falló. Incluye el estado individual de cada adjunto para permitir el reenvío selectivo desde Salesforce.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationIdHeader'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            Content-Security-Policy:
+              $ref: '#/components/headers/ContentSecurityPolicy'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/XContentTypeOptions'
+            Referrer-Policy:
+              $ref: '#/components/headers/ReferrerPolicy'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjuntosSuccessResponse'
+              examples:
+                adjuntosParciales:
+                  summary: Adjunto con error en reenvío (V-I07.4)
+                  value:
+                    meta:
+                      _clienteId: 99999999-9
+                      _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                      _rqDateTime: '2026-12-04T10:15:30'
+                      _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                      _version: 1.0.0
+                    data:
+                      adjuntos:
+                        - contentVersionId: 068Hn00000XyZabIAF
+                          nombreArchivo: captura.png
+                          estado: ERROR
+                          detalle: Supera el tamaño máximo
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+components:
+  securitySchemes:
+    ClientIdAuth:
+      type: apiKey
+      in: header
+      name: client_id
+      description: >
+        Client identification using the API Manager "Client ID enforcement" policy
+        for internal layer-to-layer communication (Experience -> Process).
+      x-client-secret-header: client_secret
+  parameters:
+    SizeQuery:
+      name: size
+      in: query
+      required: false
+      description: Registros por página según estándar Transbank (mínimo 1, máximo 100, por defecto 20).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+      example: 20
+    CorrelationId:
+      name: X-Correlation-ID
+      in: header
+      required: true
+      description: Tracking identifier propagated from crm-clientes-exp-api to correlate logs across layers and returned in meta._transactionId.
+      schema:
+        type: string
+        maxLength: 128
+        example: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+    Page:
+      name: page
+      in: query
+      required: false
+      description: Page number to retrieve, starting at 1.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+        example: 1
+  headers:
+    CacheControl:
+      description: Impide el almacenamiento en caché de datos confidenciales.
+      schema:
+        type: string
+        example: no-store
+    ContentSecurityPolicy:
+      description: Política restrictiva de seguridad para respuestas API.
+      schema:
+        type: string
+        example: default-src 'none'
+    XContentTypeOptions:
+      description: Previene MIME-sniffing.
+      schema:
+        type: string
+        example: nosniff
+    ReferrerPolicy:
+      description: Evita el envío de información de referencia.
+      schema:
+        type: string
+        example: no-referrer
+    CorrelationIdHeader:
+      description: Correlation identifier of the request, returned in every response.
+      schema:
+        type: string
+        maxLength: 128
+        example: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+  schemas:
+    Meta:
+      type: object
+      required:
+        - _clienteId
+        - _msgId
+        - _rqDateTime
+        - _transactionId
+        - _version
+      properties:
+        _clienteId:
+          type: string
+          example: 99999999-9
+        _msgId:
+          type: string
+          format: uuid
+          example: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+        _rqDateTime:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$
+          example: '2026-11-12T10:15:30'
+        _transactionId:
+          type: string
+          format: uuid
+          example: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+        _version:
+          type: string
+          example: 1.0.0
+    TransbankPagination:
+      type: object
+      description: Estructura de paginación estándar de Transbank (Guía Estilos Productos API 3.2.2).
+      required:
+        - page
+        - size
+        - length
+      properties:
+        page:
+          type: integer
+          minimum: 1
+          example: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+          example: 20
+        length:
+          type: integer
+          minimum: 0
+          example: 1
+    DeudaItem:
+      type: object
+      required:
+        - tipoDeuda
+        - numeroOperacion
+        - montoMoraPesos
+        - montoMoraDolar
+        - diasMora
+        - fechaVencimiento
+        - tramoDeuda
+        - codigoProducto
+        - idComercio
+      properties:
+        tipoDeuda:
+          type: string
+          example: Ret. Txs.
+        numeroOperacion:
+          type: integer
+          format: int64
+          example: 577291603810
+        montoMoraPesos:
+          type: number
+          example: 24500
+        montoMoraDolar:
+          type: number
+          example: 3
+        diasMora:
+          type: integer
+          example: 64
+        fechaVencimiento:
+          type: string
+          format: date
+          example: '2026-09-08'
+        tramoDeuda:
+          type: string
+          example: TRAMO 61 A 90
+        idRetencion:
+          type: integer
+          description: Identificador de retención asociado (opcional; presente solo cuando la deuda se origina por retención).
+          example: 35
+        retencion:
+          type: string
+          description: Descripción de la retención asociada (opcional; presente solo cuando la deuda se origina por retención).
+          example: SERVICIO TBK(POR FACTURAR)
+        codigoProducto:
+          type: string
+          example: CR
+        idComercio:
+          type: string
+          example: '03201'
+    DeudasSuccessResponse:
+      type: object
+      required:
+        - meta
+        - data
+        - _pagination
+      properties:
+        meta:
+          $ref: '#/components/schemas/Meta'
+        data:
+          type: object
+          required:
+            - deudas
+          properties:
+            deudas:
+              type: array
+              items:
+                $ref: '#/components/schemas/DeudaItem'
+        _pagination:
+          $ref: '#/components/schemas/TransbankPagination'
+    AbonoPorDiaItem:
+      type: object
+      required:
+        - fecha
+        - montoAbono
+        - comisionAbono
+        - ivaAbono
+        - montoAnulacion
+        - comisionAnulacion
+        - ivaAnulacion
+        - montoCobro
+        - ivaCobro
+        - totalAbono
+      properties:
+        fecha:
+          type: string
+          format: date
+          example: '2026-09-05'
+        montoAbono:
+          type: number
+          example: 133800
+        comisionAbono:
+          type: number
+          example: 1619
+        ivaAbono:
+          type: number
+          example: 308
+        montoAnulacion:
+          type: number
+          example: 0
+        comisionAnulacion:
+          type: number
+          example: 0
+        ivaAnulacion:
+          type: number
+          example: 0
+        montoCobro:
+          type: number
+          example: 0
+        ivaCobro:
+          type: number
+          example: 0
+        totalAbono:
+          type: number
+          example: 131873
+    AbonoPorComercioItem:
+      type: object
+      required:
+        - codigoComercio
+        - nombreFantasia
+        - totalAbonos
+      properties:
+        codigoComercio:
+          type: string
+          example: '03201'
+        nombreFantasia:
+          type: string
+          example: COMERCIO EJEMPLO
+        totalAbonos:
+          type: number
+          example: 131873
+    AbonosSuccessResponse:
+      type: object
+      required:
+        - meta
+        - data
+        - _pagination
+      properties:
+        meta:
+          $ref: '#/components/schemas/Meta'
+        data:
+          type: object
+          required:
+            - abonosPorDia
+            - abonosPorComercio
+          properties:
+            abonosPorDia:
+              type: array
+              items:
+                $ref: '#/components/schemas/AbonoPorDiaItem'
+            abonosPorComercio:
+              type: array
+              items:
+                $ref: '#/components/schemas/AbonoPorComercioItem'
+        _pagination:
+          $ref: '#/components/schemas/TransbankPagination'
+    RetencionItem:
+      type: object
+      required:
+        - fechaRetencion
+        - motivoRetencion
+        - montoRetencion
+      properties:
+        fechaRetencion:
+          type: string
+          format: date
+          example: '2026-10-14'
+        motivoRetencion:
+          type: string
+          description: Motivo de la retención aplicada al cliente.
+          enum:
+            - Boleta garantía
+            - Cobro de equipo
+            - Fraude
+            - Quiebra
+            - Embargo
+            - Factoring
+          example: Embargo
+        montoRetencion:
+          type: number
+          example: 250000
+    RetencionesSuccessResponse:
+      type: object
+      required:
+        - meta
+        - data
+        - _pagination
+      properties:
+        meta:
+          $ref: '#/components/schemas/Meta'
+        data:
+          type: object
+          required:
+            - retenciones
+          properties:
+            retenciones:
+              type: array
+              items:
+                $ref: '#/components/schemas/RetencionItem'
+        _pagination:
+          $ref: '#/components/schemas/TransbankPagination'
+    IncidenteServicioAfectado:
+      type: object
+      description: Niveles del catálogo de Servicio Afectado (customfield_11556 de Jira, hasta 3 niveles). MuleSoft arma el path y el value a partir de los niveles.
+      required:
+        - nivel1
+      properties:
+        nivel1:
+          type: string
+          description: Primer nivel del catálogo (obligatorio, debe existir en el catálogo).
+          example: PORTAL PRIVADO
+        nivel2:
+          type: string
+          description: Segundo nivel del catálogo (opcional, debe ser hijo de nivel1).
+          example: TRANSACCIONES
+        nivel3:
+          type: string
+          description: Tercer nivel del catálogo (opcional, se une con los niveles anteriores).
+          example: LIQUIDACIÓN DE ABONOS
+    IncidenteAdjuntoRef:
+      type: object
+      description: Referencia a un archivo del Case de Salesforce. MuleSoft descarga el archivo (ContentVersion) y lo sube a Jira; el contenido no viaja en el payload.
+      required:
+        - contentVersionId
+      properties:
+        contentVersionId:
+          type: string
+          description: Identificador del archivo (ContentVersion) en Salesforce.
+          example: 068Hn00000XyZabIAF
+        nombreArchivo:
+          type: string
+          description: Nombre con el que se sube el archivo a Jira (opcional).
+          example: captura.png
+    IncidenteRequest:
+      type: object
+      required:
+        - numeroCaso
+        - proyectoJira
+        - tipoTicket
+        - resumen
+        - descripcion
+        - servicioAfectado
+        - impactos
+        - clienteAfectado
+        - tipoMitigante
+        - fechaOcurrenciaIni
+        - fechaOcurrenciaFin
+      properties:
+        numeroCaso:
+          type: string
+          description: Número del Case de Salesforce (solo para trazabilidad/logs).
+          example: '00001234'
+        proyectoJira:
+          type: string
+          description: Key del proyecto de Jira. Debe estar en la lista permitida (422 VALUE_NOT_ALLOWED).
+          example: SERINCIPRU
+        tipoTicket:
+          type: string
+          description: Tipo de ticket de Jira. Debe estar permitido para el proyecto (422 VALUE_NOT_ALLOWED).
+          example: Incidente
+        resumen:
+          type: string
+          description: Resumen del incidente (una sola línea, máximo 255 caracteres).
+          maxLength: 255
+          example: Falla en abono de crédito a comercios Pyme
+        descripcion:
+          type: string
+          description: Descripción del incidente (texto plano; MuleSoft lo convierte a ADF para Jira).
+          example: Desde las 03:00 los abonos de crédito de comercios Pyme no se están registrando en la liquidación.
+        servicioAfectado:
+          $ref: '#/components/schemas/IncidenteServicioAfectado'
+        impactos:
+          type: string
+          description: Impactos del incidente (MuleSoft lo convierte a ADF).
+          example: Aprox. 1.200 comercios sin abono de crédito.
+        clienteAfectado:
+          type: string
+          description: 'Cliente afectado (customfield_11232). Valores del catálogo: Mas de un segmento, PSP, Corporaciones, Micro empresas, Ecommerce, Empresa Pyme, Grandes empresas, Medianas empresas, Emisores - Procesadores, Marca, Interno (422 VALUE_NOT_ALLOWED).'
+          example: PSP
+        tipoMitigante:
+          type: string
+          description: 'Tipo mitigante (customfield_11234). Valores del catálogo: Operacional, Sistemico, Accion Preventiva, No Aplica (422 VALUE_NOT_ALLOWED).'
+          example: Operacional
+        descripcionMitigante:
+          type: string
+          description: Descripción de la mitigación (opcional; MuleSoft lo convierte a ADF).
+          example: Reinicio del servicio de liquidación a las 05:30.
+        fechaOcurrenciaIni:
+          type: string
+          format: date-time
+          description: Fecha/hora de inicio de ocurrencia (yyyy-MM-ddTHH:mm:ss). MuleSoft agrega la zona America/Santiago para Jira.
+          example: '2026-11-27T03:00:00-03:00'
+        fechaOcurrenciaFin:
+          type: string
+          format: date-time
+          description: Fecha/hora de fin de ocurrencia (obligatoria en Jira; debe ser igual o posterior a fechaOcurrenciaIni, 422 INVALID_DATE_RANGE).
+          example: '2026-11-27T05:30:00-03:00'
+        adjuntos:
+          type: array
+          description: Archivos adjuntos del Case (por referencia). MuleSoft crea el ticket y luego descarga cada archivo de Salesforce y lo sube a Jira.
+          items:
+            $ref: '#/components/schemas/IncidenteAdjuntoRef'
+    IncidenteAdjuntoEstado:
+      type: object
+      required:
+        - contentVersionId
+        - estado
+      properties:
+        contentVersionId:
+          type: string
+          description: Identificador del archivo (ContentVersion) en Salesforce.
+          example: 068Hn00000XyZabIAF
+        nombreArchivo:
+          type: string
+          description: Nombre con el que se subió el archivo a Jira.
+          example: captura.png
+        estado:
+          type: string
+          description: Resultado de la carga del adjunto en Jira.
+          enum:
+            - OK
+            - ERROR
+          example: OK
+        idAdjunto:
+          type: string
+          description: Identificador del adjunto en Jira (presente cuando estado = OK).
+          example: '10100'
+        detalle:
+          type: string
+          description: Detalle del error (presente cuando estado = ERROR).
+          example: Supera el tamaño máximo
+    IncidenteSuccessResponse:
+      type: object
+      required:
+        - meta
+        - data
+      properties:
+        meta:
+          $ref: '#/components/schemas/Meta'
+        data:
+          type: object
+          required:
+            - issueKey
+            - issueId
+            - adjuntos
+          properties:
+            issueKey:
+              type: string
+              description: Número de ticket generado en Jira.
+              example: SERINCIPRU-123
+            issueId:
+              type: string
+              description: Identificador interno del ticket en Jira.
+              example: '10042'
+            adjuntos:
+              type: array
+              description: Estado individual de cada adjunto (para reenvío selectivo desde Salesforce).
+              items:
+                $ref: '#/components/schemas/IncidenteAdjuntoEstado'
+    AdjuntosRequest:
+      type: object
+      required:
+        - adjuntos
+      properties:
+        adjuntos:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/IncidenteAdjuntoRef'
+    AdjuntosSuccessResponse:
+      type: object
+      required:
+        - meta
+        - data
+      properties:
+        meta:
+          $ref: '#/components/schemas/Meta'
+        data:
+          type: object
+          required:
+            - adjuntos
+          properties:
+            adjuntos:
+              type: array
+              items:
+                $ref: '#/components/schemas/IncidenteAdjuntoEstado'
+    TransbankErrorResponse:
+      type: object
+      description: Estructura de error estándar de Transbank (Estándar manejo de errores y excepciones).
+      required:
+        - meta
+        - errors
+      properties:
+        meta:
+          $ref: '#/components/schemas/Meta'
+        errors:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required:
+              - status
+              - code
+              - title
+              - detalle
+            properties:
+              status:
+                type: integer
+                example: 422
+              code:
+                type: string
+                example: INVALID_DATE_RANGE
+              title:
+                type: string
+                example: Rango de fechas inválido
+              detalle:
+                type: string
+                example: La fecha final debe ser igual o posterior a la inicial.
+              source:
+                type: object
+                properties:
+                  parameter:
+                    type: string
+                    example: fecha-fin
+    ErrorResponse:
+      type: object
+      required:
+        - timestamp
+        - status
+        - error
+        - message
+        - correlationId
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+          example: '2026-11-17T10:15:30.000Z'
+        status:
+          type: integer
+          example: 400
+        error:
+          type: string
+          example: Bad Request
+        message:
+          type: string
+          example: The 'id' path parameter is required and must be a positive integer.
+        correlationId:
+          type: string
+          maxLength: 128
+          example: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+                example: id
+              issue:
+                type: string
+                example: must be a positive integer
+  responses:
+    UnprocessableEntity:
+      description: Error semántico de validación de negocio (INVALID_DATE_RANGE o VALUE_NOT_ALLOWED).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TransbankErrorResponse'
+          examples:
+            invalidDateRange:
+              summary: Rango de fechas invertido (V2.4)
+              value:
+                meta:
+                  _clienteId: 99999999-9
+                  _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                  _rqDateTime: '2026-11-12T10:15:30'
+                  _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                  _version: 1.0.0
+                errors:
+                  - status: 422
+                    code: INVALID_DATE_RANGE
+                    title: Rango de fechas inválido
+                    detalle: La fecha final debe ser igual o posterior a la inicial.
+                    source:
+                      parameter: fecha-fin
+            valueNotAllowed:
+              summary: Valor no permitido en filtro (V2.5)
+              value:
+                meta:
+                  _clienteId: 99999999-9
+                  _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                  _rqDateTime: '2026-11-12T10:15:30'
+                  _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                  _version: 1.0.0
+                errors:
+                  - status: 422
+                    code: VALUE_NOT_ALLOWED
+                    title: Valor no permitido
+                    detalle: medio-pago admite CREDITO, DEBITO o PREPAGO.
+                    source:
+                      parameter: medio-pago
+    BadRequest:
+      description: Bad Request - Parámetros obligatorios faltantes o formato inválido.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/CorrelationIdHeader'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TransbankErrorResponse'
+          examples:
+            BadRequestExample:
+              summary: Error de validación de parámetros (V1.3 / V2.3 / V3.3)
+              value:
+                meta:
+                  _clienteId: 99999999-9
+                  _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                  _rqDateTime: '2026-11-12T10:15:30'
+                  _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                  _version: 1.0.0
+                errors:
+                  - status: 400
+                    code: BAD_REQUEST
+                    title: Falta un dato obligatorio
+                    detalle: El parámetro fecha-inicio es obligatorio.
+                    source:
+                      parameter: fecha-inicio
+    Unauthorized:
+      description: Unauthorized - Authentication credentials are missing or invalid.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/CorrelationIdHeader'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TransbankErrorResponse'
+          examples:
+            UnauthorizedExample:
+              summary: Credenciales inválidas
+              value:
+                meta:
+                  _clienteId: 99999999-9
+                  _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                  _rqDateTime: '2026-11-12T10:15:30'
+                  _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                  _version: 1.0.0
+                errors:
+                  - status: 401
+                    code: UNAUTHORIZED
+                    title: No autorizado
+                    detalle: No fue posible realizar la consulta. Contacte a soporte.
+    Forbidden:
+      description: Forbidden - The consumer does not have permission to access this resource.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/CorrelationIdHeader'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TransbankErrorResponse'
+          examples:
+            ForbiddenExample:
+              summary: Acceso denegado
+              value:
+                meta:
+                  _clienteId: 99999999-9
+                  _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                  _rqDateTime: '2026-11-12T10:15:30'
+                  _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                  _version: 1.0.0
+                errors:
+                  - status: 403
+                    code: FORBIDDEN
+                    title: Acceso denegado
+                    detalle: No tiene permisos para esta consulta.
+    NotFound:
+      description: Not Found - El cliente no existe en el sistema de origen (CUSTOMER_NOT_FOUND).
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/CorrelationIdHeader'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TransbankErrorResponse'
+          examples:
+            CustomerNotFoundExample:
+              summary: Cliente no existe en ACL (V1.4 / V2.7 / V3.4)
+              value:
+                meta:
+                  _clienteId: 99999999-9
+                  _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                  _rqDateTime: '2026-11-12T10:15:30'
+                  _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                  _version: 1.0.0
+                errors:
+                  - status: 404
+                    code: CUSTOMER_NOT_FOUND
+                    title: Cliente no encontrado
+                    detalle: El cliente no existe en el sistema de origen.
+    TooManyRequests:
+      description: Too Many Requests - Rate limit exceeded.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/CorrelationIdHeader'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TransbankErrorResponse'
+          examples:
+            TooManyRequestsExample:
+              summary: Límite de consultas excedido
+              value:
+                meta:
+                  _clienteId: 99999999-9
+                  _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                  _rqDateTime: '2026-11-12T10:15:30'
+                  _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                  _version: 1.0.0
+                errors:
+                  - status: 429
+                    code: TOO_MANY_REQUESTS
+                    title: Límite de consultas excedido
+                    detalle: Hay muchas consultas en curso. Intente en unos minutos.
+    InternalServerError:
+      description: Internal Server Error o error reportado por el origen ACL (INTERNAL_ERROR, ORIGIN_ERROR, ORIGIN_UNAVAILABLE, ORIGIN_TIMEOUT).
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/CorrelationIdHeader'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TransbankErrorResponse'
+          examples:
+            OriginErrorExample:
+              summary: Error del origen o falla parcial en agrupaciones (V2.6)
+              value:
+                meta:
+                  _clienteId: 99999999-9
+                  _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                  _rqDateTime: '2026-11-12T10:15:30'
+                  _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                  _version: 1.0.0
+                errors:
+                  - status: 500
+                    code: ORIGIN_ERROR
+                    title: Error del sistema de origen
+                    detalle: El sistema de origen informó un problema. Intente nuevamente.
+            OriginUnavailableExample:
+              summary: ACL no disponible
+              value:
+                meta:
+                  _clienteId: 99999999-9
+                  _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                  _rqDateTime: '2026-11-12T10:15:30'
+                  _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                  _version: 1.0.0
+                errors:
+                  - status: 500
+                    code: ORIGIN_UNAVAILABLE
+                    title: El sistema de origen no está disponible
+                    detalle: Intente nuevamente en unos minutos.
+            OriginTimeoutExample:
+              summary: Timeout en ACL
+              value:
+                meta:
+                  _clienteId: 99999999-9
+                  _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                  _rqDateTime: '2026-11-12T10:15:30'
+                  _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                  _version: 1.0.0
+                errors:
+                  - status: 500
+                    code: ORIGIN_TIMEOUT
+                    title: Tiempo de espera agotado
+                    detalle: La consulta tardó demasiado. Intente nuevamente.
+    ServiceUnavailable:
+      description: Service Unavailable - Dependencia temporalmente no disponible.
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/CorrelationIdHeader'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TransbankErrorResponse'
+          examples:
+            ServiceUnavailableExample:
+              summary: Servicio no disponible
+              value:
+                meta:
+                  _clienteId: 99999999-9
+                  _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                  _rqDateTime: '2026-11-12T10:15:30'
+                  _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                  _version: 1.0.0
+                errors:
+                  - status: 503
+                    code: SERVICE_UNAVAILABLE
+                    title: Servicio no disponible
+                    detalle: El servicio no está disponible temporalmente. Intente más tarde.
+    PayloadTooLarge:
+      description: Payload Too Large - El adjunto supera el tamaño máximo permitido por Jira (por definir, punto abierto S5 del contrato I-07).
+      headers:
+        X-Correlation-ID:
+          $ref: '#/components/headers/CorrelationIdHeader'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TransbankErrorResponse'
+          examples:
+            PayloadTooLargeExample:
+              summary: Adjunto supera el tamaño máximo
+              value:
+                meta:
+                  _clienteId: 99999999-9
+                  _msgId: c1a7e0b2-5d3f-4b8a-9e21-6f4d2c8b1a90
+                  _rqDateTime: '2026-11-12T10:15:30'
+                  _transactionId: 7d0f6a52-3c1e-4b8e-9a51-2f6c1d0b9e11
+                  _version: 1.0.0
+                errors:
+                  - status: 413
+                    code: PAYLOAD_TOO_LARGE
+                    title: El adjunto supera el tamaño máximo
+                    detalle: El archivo adjunto supera el tamaño máximo permitido. Reenvíe un archivo menor.

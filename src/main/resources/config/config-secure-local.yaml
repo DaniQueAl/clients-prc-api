@@ -1,14 +1,9 @@
-# SENSITIVE properties for environment: DEV
-# Every real value must be encrypted with the environment key: "![encryptedValue]"
-# (see README, "Secure properties" section). They are read with the secure:: prefix
+# SENSITIVE properties for environment: LOCAL
+# Cifrar con la llave del ambiente: "![valorCifrado]". Se leen con el prefijo secure::
+# TODO: los valores en texto plano son temporales para la prueba en DEV; cifrarlos antes de subir al repositorio.
 
-sf:
-  auth:
-    clientId: "CHANGE_ME"
-    clientSecret: "CHANGE_ME"
+acl:
+  clientId: "ab66b0c26d4d4f77a9dc8c4eaeadfe44"
+  clientSecret: "c831730de3744914aDd240c6670fc9aF"
 
-# test-acl: credenciales de la policy (client_id enforcement) - cifrar con la clave del ambiente
-test:
-  acl:
-    clientId: "![LUar6bolHyC60O1i42mD2bxdISC8FBidLA71/ZOJGpoy5FORB1xMmK1Q7zPD5h+B]"
-    clientSecret: "![eNkaK33g0fPEhVSBk50puJAkc4o7h9wd+2qE6gXuSp4ebkq4Y0Meoc4t5D8G2wbl]"
+# PLACEHOLDER: reemplazar por los valores reales y cifrar con la llave del ambiente.

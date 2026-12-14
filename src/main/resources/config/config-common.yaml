@@ -4,16 +4,17 @@
 api:
   name: "clientes-prc-api"
   version: "v1"
-  basePath: "/api"
+  fullVersion: "1.0.0"
+  basePath: "/api/v1"
 
-# test-acl: valores comunes (paths de operaciones; host/puerto van por ambiente)
-test:
-  acl:
-    deudas:
-      path: "/debts"
-    abonos:
-      path: "/payouts"
-    abonosTotales:
-      path: "/payouts/totals"
-    retenciones:
-      path: "/withholdings"
+# meta._clienteId = RUT de la organizacion consumidora (I-03, data mapping). PENDIENTE confirmar valor con Transbank.
+meta:
+  clienteId: "99999999-9"
+
+# System API (test-acl -> API Clientes ACL)
+acl:
+  # Regla del ACL: endDate a no mas de 31 dias de startDate (I-03 S10)
+  maxRangeDays: "31"
+  # abonosPorDia se devuelve completo (I-03 4.3.3): se pide una pagina grande
+  payoutsPageSize: "100"
+

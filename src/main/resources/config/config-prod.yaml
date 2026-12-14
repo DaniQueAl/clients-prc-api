@@ -2,30 +2,18 @@
 
 api:
   autodiscovery: ""
-  
+
 http:
-  protocol: "HTTP"
   host: "0.0.0.0"
   port: "8081"
-  
-sys:
+
+acl:
   protocol: "HTTPS"
-  host: "host api system"
+  host: "CHANGE_ME"
   port: "443"
-  basePath: "/api/v1"
-  abonos:
-    path: "/abonos"
-  deudas:
-    path: "/deudas"
-  retenciones:
-    path: "/retenciones"
-  responseTimeout: "30000"
-# test-acl (servicio mock backend) - valores placeholder por ambiente
-test:
-  acl:
-    protocol: "HTTPS"
-    host: "CHANGE_ME_HOST"
-    port: "443"
-    basePath: "/api/v1/merchants"
-    connectionTimeout: "5000"
-    responseTimeout: "15000"
+  basePath: "/api/v1/merchants"
+  # Salesforce espera 30 s (RNF-01); los reintentos los hace la System API
+  responseTimeout: "25000"
+  # Propaga X-Mock-Status al ACL (solo DEV/mock, insumo System API 1.6)
+  allowMockStatus: "false"
+

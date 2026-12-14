@@ -1,4 +1,11 @@
 {
     "minMuleVersion": "4.9.0",
-    "javaSpecificationVersions": ["17"]
+    "javaSpecificationVersions": ["17"],
+    "secureProperties": [
+        "mule.key",
+        "acl.clientId",
+        "acl.clientSecret",
+        "jira.clientId",
+        "jira.clientSecret"
+    ]
 }
