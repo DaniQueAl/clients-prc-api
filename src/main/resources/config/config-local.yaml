@@ -14,7 +14,7 @@ acl:
   port: "443"
   basePath: "/api/v1/merchants"
   # Salesforce espera 30 s (RNF-01); los reintentos los hace la System API
-  responseTimeout: "25000"
+  responseTimeout: "300000"
   # Propaga X-Mock-Status al ACL (solo DEV/mock, insumo System API 1.6)
   allowMockStatus: "true"
 
